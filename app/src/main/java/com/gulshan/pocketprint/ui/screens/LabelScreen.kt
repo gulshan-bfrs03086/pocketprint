@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gulshan.pocketprint.R
 import com.gulshan.pocketprint.label.EscPos
+import com.gulshan.pocketprint.label.LabelLayout
 import com.gulshan.pocketprint.label.LabelText
 import com.gulshan.pocketprint.ui.MediaSizeSaver
 import com.gulshan.pocketprint.ui.enumSaver
@@ -231,17 +232,14 @@ fun LabelScreen(viewModel: PrintersViewModel) {
     }
 }
 
-/** Left and right margin on a label, in dots. */
-private const val LABEL_MARGIN = 24
-
 /**
  * The text block, sized the way the printer-font path sizes it, so a Latin
- * label looks the same whichever route it takes.
+ * label looks the same whichever route it takes - including at [scale].
  */
-private fun textLines(headline: String, line2: String, line3: String) = listOf(
-    LabelText.Line(headline, sizeDots = 40f, bold = true),
-    LabelText.Line(line2, sizeDots = 28f),
-    LabelText.Line(line3, sizeDots = 28f),
+private fun textLines(headline: String, line2: String, line3: String, scale: Int) = listOf(
+    LabelText.Line(headline, sizeDots = 40f * scale, bold = true),
+    LabelText.Line(line2, sizeDots = 28f * scale),
+    LabelText.Line(line3, sizeDots = 28f * scale),
 )
 
 private fun buildLabel(
@@ -267,50 +265,84 @@ private fun buildLabel(
 
         PrintLanguage.TSPL -> Tspl(media, dpi, compressBitmaps).apply {
             setup(stock)
-            var y = LABEL_MARGIN
+            // Sized to the label, not to the 75 x 75 mm one these numbers were
+            // first chosen for: see LabelLayout.
+            val m = LabelLayout.TSPL
+            val layout = LabelLayout.forLabel(
+                media.dotsWide(dpi), media.dotsHigh(dpi), dpi, m, headline, line2, line3, barcodeData,
+            )
+            val s = layout.scale
+            val margin = layout.margin
+            var y = margin
             if (printerFonts) {
-                text(LABEL_MARGIN, y, headline, font = "3"); y += 48
-                if (line2.isNotBlank()) { text(LABEL_MARGIN, y, line2, font = "2"); y += 38 }
-                if (line3.isNotBlank()) { text(LABEL_MARGIN, y, line3, font = "2"); y += 40 }
+                text(margin, y, headline, font = "3", scaleX = s, scaleY = s)
+                y += m.headingAdvance * s
+                if (line2.isNotBlank()) {
+                    text(margin, y, line2, font = "2", scaleX = s, scaleY = s)
+                    y += m.line2Advance * s
+                }
+                if (line3.isNotBlank()) {
+                    text(margin, y, line3, font = "2", scaleX = s, scaleY = s)
+                    y += m.line3Advance * s
+                }
             } else {
                 val block = LabelText.render(
-                    textLines(headline, line2, line3),
-                    media.dotsWide(dpi) - LABEL_MARGIN * 2,
+                    textLines(headline, line2, line3, s),
+                    media.dotsWide(dpi) - margin * 2,
                 )
                 if (block != null) {
-                    image(LABEL_MARGIN, y, block)
-                    y += block.height + 16
+                    image(margin, y, block)
+                    y += block.height + 16 * s
                 }
             }
             // Always a native command, never part of the bitmap: the printer's
             // own barcode generator lands the bars on exact dot boundaries,
             // which is what keeps it scannable at these sizes.
-            if (barcodeData.isNotBlank()) barcode(LABEL_MARGIN, y, barcodeData, height = 70)
+            if (barcodeData.isNotBlank()) {
+                barcode(
+                    margin, y, barcodeData, height = m.barcodeHeight * s,
+                    narrow = layout.barcodeModule, wide = layout.barcodeModule,
+                )
+            }
             print(sets = 1, copies = copies.coerceAtLeast(1))
         }.build()
 
         PrintLanguage.ZPL -> Zpl(media, dpi).apply {
             start(stock)
-            var y = LABEL_MARGIN
+            val m = LabelLayout.ZPL
+            val layout = LabelLayout.forLabel(
+                media.dotsWide(dpi), media.dotsHigh(dpi), dpi, m, headline, line2, line3, barcodeData,
+            )
+            val s = layout.scale
+            val margin = layout.margin
+            var y = margin
             if (printerFonts) {
-                text(LABEL_MARGIN, y, headline, height = 40, width = 40); y += 56
+                text(margin, y, headline, height = 40 * s, width = 40 * s)
+                y += m.headingAdvance * s
                 if (line2.isNotBlank()) {
-                    text(LABEL_MARGIN, y, line2, height = 28, width = 28); y += 40
+                    text(margin, y, line2, height = 28 * s, width = 28 * s)
+                    y += m.line2Advance * s
                 }
                 if (line3.isNotBlank()) {
-                    text(LABEL_MARGIN, y, line3, height = 28, width = 28); y += 45
+                    text(margin, y, line3, height = 28 * s, width = 28 * s)
+                    y += m.line3Advance * s
                 }
             } else {
                 val block = LabelText.render(
-                    textLines(headline, line2, line3),
-                    media.dotsWide(dpi) - LABEL_MARGIN * 2,
+                    textLines(headline, line2, line3, s),
+                    media.dotsWide(dpi) - margin * 2,
                 )
                 if (block != null) {
-                    image(LABEL_MARGIN, y, block)
-                    y += block.height + 16
+                    image(margin, y, block)
+                    y += block.height + 16 * s
                 }
             }
-            if (barcodeData.isNotBlank()) barcode128(LABEL_MARGIN, y, barcodeData, height = 80)
+            if (barcodeData.isNotBlank()) {
+                barcode128(
+                    margin, y, barcodeData, height = m.barcodeHeight * s,
+                    moduleWidth = layout.barcodeModule,
+                )
+            }
             end(copies = copies.coerceAtLeast(1))
         }.build()
 
@@ -328,7 +360,9 @@ private fun buildLabel(
             } else {
                 // A receipt printer's resident font is the same dead end: the
                 // characters simply are not in it.
-                LabelText.render(textLines(headline, line2, line3), receiptWidthDots)
+                // Scale 1: a receipt is as long as its content, so there is no
+                // label for it to fill.
+                LabelText.render(textLines(headline, line2, line3, scale = 1), receiptWidthDots)
                     ?.let { image(it) }
             }
             if (barcodeData.isNotBlank()) {
