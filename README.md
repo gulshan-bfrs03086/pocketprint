@@ -452,7 +452,7 @@ US Letter page renders to 812 x 1051 dots at 30.02% ink, which as one whole bitm
 blank, since only blocks with ink are sent (see `InkBlocks`). The ink percentage is the number
 that makes it quick to tell a rendering bug from a printer that is not marking.
 
-**200 unit tests** cover the IPP codec (request framing, multi-value and resolution decoding,
+**500 unit tests** cover the IPP codec (request framing, multi-value and resolution decoding,
 unknown-tag tolerance), PWG raster round trips including band-boundary equivalence, PWG media
 name parsing, the exact TSPL output, which document types the exported share target will accept,
 the IPP job-state decoding that decides whether a job may be called printed, the per-printer job
