@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.gulshan.pocketprint.R
 import com.gulshan.pocketprint.label.EscPos
+import com.gulshan.pocketprint.label.LabelLayout
 import com.gulshan.pocketprint.label.Tspl
 import com.gulshan.pocketprint.label.Zpl
 import com.gulshan.pocketprint.model.MediaSize
@@ -100,6 +101,7 @@ class PrinterAutoSetup(private val context: Context) {
         /** Public because the UI only asks "did it print?" if this step ran. */
         const val STEP_TEST = "test"
 
+        /** Where neither the model nor an earlier setup says otherwise. */
         private const val ASSUMED_DPI = 203
     }
 
@@ -219,7 +221,13 @@ class PrinterAutoSetup(private val context: Context) {
             // makes the printer feed forward hunting for a gap that is not
             // there, then stop responding with a paper-out fault.
             val media = stock ?: defaultMediaFor(language, printer.displayName)
-            val widthDots = media.dotsWide(ASSUMED_DPI)
+            // The model's own number when it gives the resolution away, then
+            // whatever this printer was already set to - a 300 chosen by hand in
+            // its settings must survive running setup again - then 203.
+            val dpi = dpiForModel(detected?.model)
+                ?: printer.capabilities.resolutionsDpi.firstOrNull()?.takeIf { printer.saved }
+                ?: ASSUMED_DPI
+            val widthDots = media.dotsWide(dpi)
             val configured = printer.copy(
                 makeAndModel = detected?.model ?: printer.makeAndModel,
                 exposeToSystem = true,
@@ -228,7 +236,7 @@ class PrinterAutoSetup(private val context: Context) {
                     languages = listOf(language),
                     mediaSizes = listOf(media) +
                         stockFor(language).filterNot { it.id == media.id },
-                    resolutionsDpi = listOf(ASSUMED_DPI),
+                    resolutionsDpi = listOf(dpi),
                     supportsColor = false,
                     supportsDuplex = false,
                     rasterWidthDots = widthDots,
@@ -238,7 +246,7 @@ class PrinterAutoSetup(private val context: Context) {
                 STEP_CONFIGURE,
                 StepState.DONE,
                 context.getString(
-                    R.string.setup_configured, media.label, ASSUMED_DPI, widthDots,
+                    R.string.setup_configured, media.label, dpi, widthDots,
                 ),
             )
             push()
@@ -247,7 +255,7 @@ class PrinterAutoSetup(private val context: Context) {
                 mark(STEP_TEST, StepState.RUNNING)
                 push()
                 try {
-                    open.write(testPage(configured, language, media, widthDots))
+                    open.write(testPage(configured, language, media, widthDots, dpi))
                     // Explicit, rather than relying on the flow emissions below
                     // to happen to delay the close long enough.
                     open.finish()
@@ -382,8 +390,12 @@ class PrinterAutoSetup(private val context: Context) {
         language: PrintLanguage,
         media: MediaSize,
         widthDots: Int,
-    ): ByteArray = setupTestLabel(printer, language, media, widthDots, ASSUMED_DPI)
+        dpi: Int,
+    ): ByteArray = setupTestLabel(printer, language, media, widthDots, dpi)
 }
+
+/** What the setup test label's barcode encodes. */
+private const val TEST_BARCODE = "POCKETPRINT"
 
 /**
  * The label setup prints to show the printer is working.
@@ -401,21 +413,47 @@ internal fun setupTestLabel(
     widthDots: Int,
     dpi: Int,
 ): ByteArray = when (language) {
+    // Laid out like a label from the Labels tab, so it fills the stock it was
+    // set up with: drawn at fixed dot sizes it showed a 4 x 6 in printer a small
+    // block in one corner, which looks like the size did not take.
     PrintLanguage.TSPL -> Tspl(media, dpi).apply {
+        val heading = "POCKETPRINT READY"
+        val name = printer.displayName.take(28)
+        val size = "TSPL  " + media.label
+        val m = LabelLayout.TSPL
+        val layout = LabelLayout.forLabel(
+            media.dotsWide(dpi), media.dotsHigh(dpi), dpi, m, heading, name, size, TEST_BARCODE,
+        )
+        val s = layout.scale
+        val x = layout.margin
+        var y = layout.margin
         setup(printer.stock)
-        text(20, 20, "POCKETPRINT READY", font = "3")
-        text(20, 70, printer.displayName.take(28), font = "2")
-        text(20, 105, "TSPL  " + media.label, font = "2")
-        barcode(20, 145, "POCKETPRINT", height = 60)
+        text(x, y, heading, font = "3", scaleX = s, scaleY = s); y += m.headingAdvance * s
+        text(x, y, name, font = "2", scaleX = s, scaleY = s); y += m.line2Advance * s
+        text(x, y, size, font = "2", scaleX = s, scaleY = s); y += m.line3Advance * s
+        barcode(
+            x, y, TEST_BARCODE, height = m.barcodeHeight * s,
+            narrow = layout.barcodeModule, wide = layout.barcodeModule,
+        )
         print(sets = 1, copies = 1)
     }.build()
 
     PrintLanguage.ZPL -> Zpl(media, dpi).apply {
+        val heading = "POCKETPRINT READY"
+        val name = printer.displayName.take(28)
+        val size = "ZPL  " + media.label
+        val m = LabelLayout.ZPL
+        val layout = LabelLayout.forLabel(
+            media.dotsWide(dpi), media.dotsHigh(dpi), dpi, m, heading, name, size, TEST_BARCODE,
+        )
+        val s = layout.scale
+        val x = layout.margin
+        var y = layout.margin
         start(printer.stock)
-        text(20, 20, "POCKETPRINT READY", height = 36, width = 36)
-        text(20, 70, printer.displayName.take(28), height = 26, width = 26)
-        text(20, 105, "ZPL  " + media.label, height = 26, width = 26)
-        barcode128(20, 150, "POCKETPRINT", height = 70)
+        text(x, y, heading, height = 36 * s, width = 36 * s); y += m.headingAdvance * s
+        text(x, y, name, height = 26 * s, width = 26 * s); y += m.line2Advance * s
+        text(x, y, size, height = 26 * s, width = 26 * s); y += m.line3Advance * s
+        barcode128(x, y, TEST_BARCODE, height = m.barcodeHeight * s, moduleWidth = layout.barcodeModule)
         end(copies = 1)
     }.build()
 
