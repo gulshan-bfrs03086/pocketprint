@@ -78,6 +78,22 @@ class SetupTestLabelTest {
     }
 
     @Test
+    fun `a 4 x 6 in test label on a 300 dpi printer fills the label, inside its margins`() {
+        // It was drawn at fixed dot sizes from x = 20: on a TE310 with 4 x 6 in
+        // stock, a small block in the corner with its first characters cut off.
+        val label = String(
+            setupTestLabel(
+                printer(LabelStock()), PrintLanguage.TSPL, MediaSize.LABEL_4X6, 1200, 300,
+            ),
+            Charsets.ISO_8859_1,
+        )
+
+        assertTrue(label, "SIZE 101.6 mm, 152.4 mm" in label)
+        // 4 mm in at 300 dpi, four times the base heading.
+        assertTrue(label, """TEXT 47,47,"3",0,4,4,"POCKETPRINT READY"""" in label)
+    }
+
+    @Test
     fun `a continuous zpl printer's test label turns media tracking off`() {
         val label = zpl(LabelStock(sensing = MediaSensing.CONTINUOUS))
 
